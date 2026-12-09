@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="號誌辨識">
+<meta name="theme-color" content="#b71c1c">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>台灣交通號誌辨識</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; background: #111; color: #eee; }
+  header { padding: 10px 14px; background: #b71c1c; font-weight: bold; font-size: 18px; padding-top: max(10px, env(safe-area-inset-top)); }
+  #stage { position: relative; width: 100%; background: #000; }
+  #video { width: 100%; display: none; }
+  #overlay { display: block; width: 100%; }
+  #stage.cam #overlay { position: absolute; left: 0; top: 0; height: 100%; }
+  .panel { padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button, label.btn { background: #e53935; color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font-size: 16px; }
+  label.btn { background: #1e88e5; }
+  select { font-size: 15px; padding: 6px; border-radius: 6px; }
+  #result { font-size: 20px; font-weight: bold; padding: 4px 14px; color: #ffeb3b; }
+  #status { font-size: 13px; color: #aaa; padding: 0 14px 14px; }
+</style>
+</head>
+<body>
+<header>🚦 台灣交通號誌辨識</header>
+<div id="stage">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="overlay"></canvas>
+</div>
+<div id="result"></div>
+<div class="panel">
+  <button id="start">開啟相機</button>
+  <label class="btn">選擇圖片<input id="file" type="file" accept="image/*" hidden></label>
+</div>
+<div class="panel">
+  <span>信心門檻 <b id="confv">0.40</b></span>
+  <input id="conf" type="range" min="0.1" max="0.9" step="0.05" value="0.4">
+</div>
+<div class="panel">
+  <span>影像增強</span>
+  <select id="enhance">
+    <option value="none">無</option>
+    <option value="stretch">自動對比拉伸</option>
+    <option value="gamma">Gamma 校正（提亮暗處）</option>
+  </select>
+  <label><input id="mask" type="checkbox"> 顯示紅藍色遮罩</label>
+</div>
+<div id="status">準備中…</div>
+<script src="ort/ort.wasm.min.js"></script>
+<script src="detect.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
