@@ -17,7 +17,7 @@ async function loadModel() {
   ort.env.wasm.wasmPaths = new URL('ort/', location.href).href;
   ort.env.wasm.numThreads = 1; // GitHub Pages 沒有跨來源隔離，只能單執行緒
   state.session = await ort.InferenceSession.create('model/model.onnx', { executionProviders: ['wasm'] });
-  setStatus(`模型就緒（${state.names.length} 類）。按「開啟相機」開始`);
+  setStatus(`模型就緒（${state.names.length} 類）`);
 }
 
 function labelOf(c) { return state.zh[c] || state.names[c] || ('類別' + c); }
@@ -118,14 +118,17 @@ async function loop() {
 async function runOnFile(file) {
   if (!state.session) return;
   stopCamera(); video.style.display = 'none'; $('stage').classList.remove('cam');
+  setStatus('辨識中…'); $('result').textContent = '辨識中…';
   const img = new Image(); img.src = URL.createObjectURL(file);
   await img.decode();
   const { boxes, ms } = await detect(img, img.naturalWidth, img.naturalHeight);
   draw(boxes, img.naturalWidth, img.naturalHeight, img);
   setStatus(`圖片推論 ${ms.toFixed(0)} ms`);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 $('start').onclick = () => state.running ? stopCamera() : startCamera();
-$('file').onchange = e => e.target.files[0] && runOnFile(e.target.files[0]);
+$('file').onchange = e => { if (e.target.files[0]) runOnFile(e.target.files[0]); e.target.value = ''; };
+$('shot').onchange = e => { if (e.target.files[0]) runOnFile(e.target.files[0]); e.target.value = ''; };
 $('conf').oninput = e => $('confv').textContent = parseFloat(e.target.value).toFixed(2);
 loadModel().catch(e => { setStatus('模型載入失敗：' + e.message + '（請確認 model/ 資料夾裡有 model.onnx 與 labels.json）'); console.error(e); });
