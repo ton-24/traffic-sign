@@ -60,8 +60,13 @@
 
   // ---- YOLO 前處理：letterbox 縮放成 size x size，轉成 [1,3,H,W] float32 ----
   // rgba: 已經畫在 size x size 畫布上的像素（app.js 負責 letterbox 繪製）
-  function toTensorData(rgba, size) {
+  function toTensorData(rgba, size, layout) {
     const area = size * size;
+    if (layout === 'nhwc') { // TFLite 轉換來的模型：[1,H,W,3]
+      const d = new Float32Array(3 * area);
+      for (let p = 0, i = 0; p < area; p++, i += 4) { d[3*p] = rgba[i]/255; d[3*p+1] = rgba[i+1]/255; d[3*p+2] = rgba[i+2]/255; }
+      return d;
+    }
     const data = new Float32Array(3 * area);
     for (let p = 0, i = 0; p < area; p++, i += 4) {
       data[p] = rgba[i] / 255;
@@ -72,8 +77,8 @@
   }
 
   // ---- YOLO 輸出解析：output 形狀 [1, 4+nc, N]，每欄是 cx,cy,w,h,各類別分數 ----
-  function parseYolo(out, dims, numClasses, confTh) {
-    const rows = dims[1], N = dims[2];
+  function parseYolo(out, dims, numClasses, confTh, scale) {
+    const rows = dims[1], N = dims[2], k = scale || 1; // TFLite 模型輸出 0~1 的座標，要乘上圖片尺寸
     const nc = numClasses || rows - 4;
     const boxes = [];
     for (let j = 0; j < N; j++) {
@@ -83,7 +88,7 @@
         if (s > bestScore) { bestScore = s; best = c; }
       }
       if (best < 0) continue;
-      const cx = out[j], cy = out[N + j], w = out[2 * N + j], h = out[3 * N + j];
+      const cx = out[j] * k, cy = out[N + j] * k, w = out[2 * N + j] * k, h = out[3 * N + j] * k;
       boxes.push({ x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2, score: bestScore, cls: best });
     }
     return boxes;

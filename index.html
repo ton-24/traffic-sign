@@ -27,6 +27,10 @@
   #overlay { min-height: 0; }
   select { font-size: 15px; padding: 6px; border-radius: 6px; }
   #result { font-size: 20px; font-weight: bold; padding: 4px 14px; color: #ffeb3b; }
+  #classes { padding: 6px 14px 10px; font-size: 15px; }
+  #classes summary { cursor: pointer; color: #90caf9; }
+  #classlist { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  #classlist span { background: #333; border-radius: 6px; padding: 4px 8px; font-size: 14px; }
   #status { font-size: 13px; color: #aaa; padding: 0 14px 14px; }
 </style>
 </head>
@@ -58,6 +62,7 @@
   </select>
   <label><input id="mask" type="checkbox"> 顯示紅藍色遮罩</label>
 </div>
+<details id="classes"><summary>可辨識的號誌（載入中…）</summary><div id="classlist"></div></details>
 <div id="status">準備中…</div>
 <script src="ort/ort.wasm.min.js"></script>
 <script src="detect.js"></script>

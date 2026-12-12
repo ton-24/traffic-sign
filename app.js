@@ -13,11 +13,14 @@ async function loadModel() {
   setStatus('載入模型中…');
   const meta = await (await fetch('model/labels.json')).json();
   state.names = meta.names; state.zh = meta.zh || []; state.size = meta.imgsz || 640;
+  state.layout = meta.layout || 'nchw'; state.normalized = !!meta.normalized; state.credit = meta.credit || '';
   work.width = work.height = state.size;
   ort.env.wasm.wasmPaths = new URL('ort/', location.href).href;
   ort.env.wasm.numThreads = 1; // GitHub Pages 沒有跨來源隔離，只能單執行緒
   state.session = await ort.InferenceSession.create('model/model.onnx', { executionProviders: ['wasm'] });
-  setStatus(`模型就緒（${state.names.length} 類）`);
+  setStatus(`模型就緒（${state.names.length} 類）` + (state.credit ? '｜模型來源：' + state.credit : ''));
+  $('classes').querySelector('summary').textContent = `可辨識的號誌（共 ${state.names.length} 種，點開查看）`;
+  $('classlist').innerHTML = state.names.map((n, i) => `<span>${labelOf(i)}</span>`).join('');
 }
 
 function labelOf(c) { return state.zh[c] || state.names[c] || ('類別' + c); }
@@ -40,11 +43,12 @@ async function detect(src, sw, sh) {
   if (mode === 'stretch') D.applyLUT(img.data, D.contrastStretchLUT(img.data));
   else if (mode === 'gamma') D.applyLUT(img.data, D.gammaLUT(0.6));
   const t0 = performance.now();
-  const tensor = new ort.Tensor('float32', D.toTensorData(img.data, state.size), [1, 3, state.size, state.size]);
+  const shape = state.layout === 'nhwc' ? [1, state.size, state.size, 3] : [1, 3, state.size, state.size];
+  const tensor = new ort.Tensor('float32', D.toTensorData(img.data, state.size, state.layout), shape);
   const res = await state.session.run({ [state.session.inputNames[0]]: tensor });
   const out = res[state.session.outputNames[0]];
   const conf = parseFloat($('conf').value);
-  let boxes = D.nms(D.parseYolo(out.data, out.dims, state.names.length, conf), 0.45, 30);
+  let boxes = D.nms(D.parseYolo(out.data, out.dims, state.names.length, conf, state.normalized ? state.size : 1), 0.45, 30);
   // 換回原始影像座標
   boxes = boxes.map(b => ({ ...b,
     x1: (b.x1 - lb.dx) / lb.r, y1: (b.y1 - lb.dy) / lb.r,
@@ -97,7 +101,7 @@ async function startCamera() {
 function stopCamera() {
   state.running = false;
   if (state.stream) state.stream.getTracks().forEach(t => t.stop());
-  state.stream = null; $('start').textContent = '開啟相機';
+  state.stream = null; $('start').textContent = '即時相機模式（測試用）';
 }
 
 async function loop() {
