@@ -17,7 +17,19 @@ async function loadModel() {
   work.width = work.height = state.size;
   ort.env.wasm.wasmPaths = new URL('ort/', location.href).href;
   ort.env.wasm.numThreads = 1; // GitHub Pages 沒有跨來源隔離，只能單執行緒
-  state.session = await ort.InferenceSession.create('model/model.onnx', { executionProviders: ['wasm'] });
+  // 模型檔太大時會被切成好幾塊（GitHub 網頁上傳單檔上限 25 MB），這裡把它們接回來
+  let modelSrc = 'model/model.onnx';
+  if (meta.parts) {
+    const bufs = [];
+    for (let i = 0; i < meta.parts.length; i++) {
+      setStatus(`下載模型中… ${i + 1}/${meta.parts.length}`);
+      bufs.push(new Uint8Array(await (await fetch('model/' + meta.parts[i])).arrayBuffer()));
+    }
+    modelSrc = new Uint8Array(bufs.reduce((n, b) => n + b.length, 0));
+    let off = 0; for (const b of bufs) { modelSrc.set(b, off); off += b.length; }
+  }
+  setStatus('載入模型中…');
+  state.session = await ort.InferenceSession.create(modelSrc, { executionProviders: ['wasm'] });
   setStatus(`模型就緒（${state.names.length} 類）` + (state.credit ? '｜模型來源：' + state.credit : ''));
   $('classes').querySelector('summary').textContent = `可辨識的號誌（共 ${state.names.length} 種，點開查看）`;
   $('classlist').innerHTML = state.names.map((n, i) => `<span>${labelOf(i)}</span>`).join('');
