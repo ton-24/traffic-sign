@@ -25,35 +25,61 @@ async function loadModel() {
 
 function labelOf(c) { return state.zh[c] || state.names[c] || ('類別' + c); }
 
-// ---- 把來源影像 letterbox 畫到 size x size，回傳縮放資訊 ----
-function letterbox(src, sw, sh) {
-  const s = state.size, r = Math.min(s / sw, s / sh);
-  const nw = Math.round(sw * r), nh = Math.round(sh * r);
+// ---- 把來源影像的某個區域 (rx,ry,rw,rh) letterbox 畫到 size x size，回傳縮放資訊 ----
+function letterbox(src, rx, ry, rw, rh) {
+  const s = state.size, r = Math.min(s / rw, s / rh);
+  const nw = Math.round(rw * r), nh = Math.round(rh * r);
   const dx = (s - nw) / 2, dy = (s - nh) / 2;
   wctx.fillStyle = 'rgb(114,114,114)'; wctx.fillRect(0, 0, s, s);
-  wctx.drawImage(src, 0, 0, sw, sh, dx, dy, nw, nh);
-  return { r, dx, dy };
+  wctx.drawImage(src, rx, ry, rw, rh, dx, dy, nw, nh);
+  return { r, dx, dy, rx, ry };
 }
 
-// ---- 跑一次偵測 ----
-async function detect(src, sw, sh) {
-  const lb = letterbox(src, sw, sh);
+// ---- 對一個區域跑一次模型 ----
+async function detectRegion(src, rx, ry, rw, rh, conf) {
+  const lb = letterbox(src, rx, ry, rw, rh);
   const img = wctx.getImageData(0, 0, state.size, state.size);
   const mode = $('enhance').value;
   if (mode === 'stretch') D.applyLUT(img.data, D.contrastStretchLUT(img.data));
   else if (mode === 'gamma') D.applyLUT(img.data, D.gammaLUT(0.6));
-  const t0 = performance.now();
   const shape = state.layout === 'nhwc' ? [1, state.size, state.size, 3] : [1, 3, state.size, state.size];
   const tensor = new ort.Tensor('float32', D.toTensorData(img.data, state.size, state.layout), shape);
   const res = await state.session.run({ [state.session.inputNames[0]]: tensor });
   const out = res[state.session.outputNames[0]];
-  const conf = parseFloat($('conf').value);
-  let boxes = D.nms(D.parseYolo(out.data, out.dims, state.names.length, conf, state.normalized ? state.size : 1), 0.45, 30);
+  const boxes = D.parseYolo(out.data, out.dims, state.names.length, conf, state.normalized ? state.size : 1);
   // 換回原始影像座標
-  boxes = boxes.map(b => ({ ...b,
-    x1: (b.x1 - lb.dx) / lb.r, y1: (b.y1 - lb.dy) / lb.r,
-    x2: (b.x2 - lb.dx) / lb.r, y2: (b.y2 - lb.dy) / lb.r }));
-  return { boxes, ms: performance.now() - t0, img };
+  return boxes.map(b => ({ ...b,
+    x1: (b.x1 - lb.dx) / lb.r + rx, y1: (b.y1 - lb.dy) / lb.r + ry,
+    x2: (b.x2 - lb.dx) / lb.r + rx, y2: (b.y2 - lb.dy) / lb.r + ry }));
+}
+
+// ---- 跑偵測：tiles=true 時除了整張圖，還會把照片切成 3x3 重疊區塊放大辨識（小號誌比較抓得到）----
+async function detect(src, sw, sh, tiles) {
+  const t0 = performance.now();
+  const conf = parseFloat($('conf').value);
+  const regions = [[0, 0, sw, sh]];
+  if (tiles) {
+    const tw = sw * 0.5, th = sh * 0.5; // 每塊佔一半寬高，彼此重疊 25%
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++)
+      regions.push([j * sw * 0.25, i * sh * 0.25, tw, th]);
+  }
+  let all = [];
+  for (let k = 0; k < regions.length; k++) {
+    if (tiles) setStatus(`辨識中… ${k + 1}/${regions.length}`);
+    const [rx, ry, rw, rh] = regions[k];
+    const bs = await detectRegion(src, rx, ry, rw, rh, conf);
+    // 區塊邊緣被切到一半的框不要（整張圖那次會負責）
+    for (const b of bs) {
+      if (k > 0) {
+        const m = 3, cut = (b.x1 <= rx + m && rx > 0) || (b.y1 <= ry + m && ry > 0) ||
+          (b.x2 >= rx + rw - m && rx + rw < sw - 1) || (b.y2 >= ry + rh - m && ry + rh < sh - 1);
+        if (cut) continue;
+      }
+      all.push(b);
+    }
+  }
+  const boxes = D.nms(all, 0.45, 30, true);
+  return { boxes, ms: performance.now() - t0 };
 }
 
 // ---- 畫結果 ----
@@ -88,6 +114,7 @@ function draw(boxes, sw, sh, bgImage) {
 // ---- 相機即時模式 ----
 async function startCamera() {
   if (!state.session) return;
+  lastImg = null;
   try {
     state.stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
@@ -118,18 +145,50 @@ async function loop() {
   requestAnimationFrame(loop);
 }
 
-// ---- 圖片模式（測試用：上傳照片或 Google 街景截圖）----
+// ---- 圖片模式（拍照或選圖）----
+let lastImg = null;
 async function runOnFile(file) {
   if (!state.session) return;
   stopCamera(); video.style.display = 'none'; $('stage').classList.remove('cam');
   setStatus('辨識中…'); $('result').textContent = '辨識中…';
   const img = new Image(); img.src = URL.createObjectURL(file);
   await img.decode();
-  const { boxes, ms } = await detect(img, img.naturalWidth, img.naturalHeight);
+  lastImg = img;
+  const { boxes, ms } = await detect(img, img.naturalWidth, img.naturalHeight, $('tiles').checked);
   draw(boxes, img.naturalWidth, img.naturalHeight, img);
-  setStatus(`圖片推論 ${ms.toFixed(0)} ms`);
+  setStatus(`圖片推論 ${ms.toFixed(0)} ms｜沒抓到？用手指在號誌周圍拉一個框，放大再辨識一次`);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+
+// ---- ROI（感興趣區域，課本 Ch02）：在照片上拉框，只辨識框內並放大 ----
+let drag = null;
+function toImgXY(e) {
+  const r = overlay.getBoundingClientRect(), t = e.touches ? e.touches[0] : e;
+  return [(t.clientX - r.left) * overlay.width / r.width, (t.clientY - r.top) * overlay.height / r.height];
+}
+function onDown(e) { if (!lastImg || state.running) return; drag = { a: toImgXY(e), b: toImgXY(e) }; e.preventDefault(); }
+function onMove(e) {
+  if (!drag) return; drag.b = toImgXY(e); e.preventDefault();
+  octx.drawImage(lastImg, 0, 0, overlay.width, overlay.height);
+  const [x1, y1] = drag.a, [x2, y2] = drag.b;
+  octx.strokeStyle = '#ffeb3b'; octx.lineWidth = Math.max(3, overlay.width / 200); octx.setLineDash([12, 8]);
+  octx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)); octx.setLineDash([]);
+}
+async function onUp(e) {
+  if (!drag) return; const { a, b } = drag; drag = null;
+  const rx = Math.max(0, Math.min(a[0], b[0])), ry = Math.max(0, Math.min(a[1], b[1]));
+  const rw = Math.min(overlay.width - rx, Math.abs(b[0] - a[0])), rh = Math.min(overlay.height - ry, Math.abs(b[1] - a[1]));
+  if (rw < 20 || rh < 20) return;
+  setStatus('辨識選取區域中…');
+  const t0 = performance.now();
+  const boxes = D.nms(await detectRegion(lastImg, rx, ry, rw, rh, parseFloat($('conf').value)), 0.45, 30, true);
+  draw(boxes, lastImg.naturalWidth, lastImg.naturalHeight, lastImg);
+  octx.strokeStyle = '#ffeb3b'; octx.lineWidth = Math.max(3, overlay.width / 200); octx.setLineDash([12, 8]);
+  octx.strokeRect(rx, ry, rw, rh); octx.setLineDash([]);
+  setStatus(`選取區域推論 ${(performance.now() - t0).toFixed(0)} ms（黃框 = 你選的區域）`);
+}
+overlay.addEventListener('mousedown', onDown); overlay.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp);
+overlay.addEventListener('touchstart', onDown, { passive: false }); overlay.addEventListener('touchmove', onMove, { passive: false }); overlay.addEventListener('touchend', onUp);
 
 $('start').onclick = () => state.running ? stopCamera() : startCamera();
 $('file').onchange = e => { if (e.target.files[0]) runOnFile(e.target.files[0]); e.target.value = ''; };

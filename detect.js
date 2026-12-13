@@ -102,12 +102,21 @@
     return ua <= 0 ? 0 : inter / ua;
   }
 
+  // 小框有多少比例落在大框裡（分區時同一號誌可能被框成一大一小）
+  function contain(a, b) {
+    const ix = Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1));
+    const iy = Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+    const sa = (a.x2 - a.x1) * (a.y2 - a.y1), sb = (b.x2 - b.x1) * (b.y2 - b.y1);
+    return Math.min(sa, sb) <= 0 ? 0 : (ix * iy) / Math.min(sa, sb);
+  }
+
   // 非極大值抑制（同類別重疊框只留分數最高的）
-  function nms(boxes, iouTh, maxDet) {
+  // agnostic=true：不同類別的框重疊也只留一個（分區辨識時避免同一個號誌被標兩種）
+  function nms(boxes, iouTh, maxDet, agnostic) {
     boxes.sort((a, b) => b.score - a.score);
     const keep = [];
     for (const b of boxes) {
-      if (keep.every(k => k.cls !== b.cls || iou(k, b) < iouTh)) keep.push(b);
+      if (keep.every(k => (!agnostic && k.cls !== b.cls) || (iou(k, b) < iouTh && contain(k, b) < 0.8))) keep.push(b);
       if (keep.length >= (maxDet || 50)) break;
     }
     return keep;
