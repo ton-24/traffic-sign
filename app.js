@@ -30,9 +30,10 @@ async function loadModel() {
   }
   setStatus('載入模型中…');
   state.session = await ort.InferenceSession.create(modelSrc, { executionProviders: ['wasm'] });
-  setStatus(`模型就緒（${state.names.length} 類）` + (state.credit ? '｜模型來源：' + state.credit : ''));
-  $('classes').querySelector('summary').textContent = `可辨識的號誌（共 ${state.names.length} 種，點開查看）`;
-  $('classlist').innerHTML = state.names.map((n, i) => `<span>${labelOf(i)}</span>`).join('');
+  setStatus(`模型就緒（${new Set(state.names.map((n, i) => labelOf(i))).size} 種號誌）` + (state.credit ? '｜模型來源：' + state.credit : ''));
+  const uniq = [...new Set(state.names.map((n, i) => labelOf(i)))]; // 不同資料集的同一種號誌只列一次
+  $('classes').querySelector('summary').textContent = `可辨識的號誌（共 ${uniq.length} 種，點開查看）`;
+  $('classlist').innerHTML = uniq.map(n => `<span>${n}</span>`).join('');
 }
 
 function labelOf(c) { return state.zh[c] || state.names[c] || ('類別' + c); }
